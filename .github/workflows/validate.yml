@@ -43,6 +43,23 @@ jobs:
           done
           exit $fail
 
+      # Parse every PowerShell script. pwsh ships on the ubuntu runners; this
+      # catches syntax errors the Windows-only scripts would otherwise only
+      # show on a Windows machine.
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($f in Get-ChildItem -Path . -Filter *.ps1) {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Host "$($f.Name): $($_.Extent.StartLineNumber): $($_.Message)" }
+              $failed = $true
+            } else { Write-Host "ok  parses: $($f.Name)" }
+          }
+          if ($failed) { exit 1 }
+
       # build.sh validates naming, description length and both version stamps,
       # then packages. If it builds, the package is well-formed.
       - name: Build
@@ -60,7 +77,29 @@ jobs:
               assert os.path.isfile(path), f"declared skill has no SKILL.md: {path}"
               print(f"ok  {path}")
           print(f"ok  /plugin install {p['name']}@{m['name']}")
+          import re
+          v = re.search(r'SKILL_VERSION\s*=\s*"([0-9.]+)"', open("council/VERSION").read()).group(1)
+          mv = m["metadata"]["version"]
+          assert mv == v, f"marketplace.json metadata.version {mv} != council/VERSION {v}"
+          print(f"ok  marketplace version {mv} == VERSION")
           PY
+
+      # The afk skill parses these lines. If the contract file stops stating
+      # them exactly, the integration breaks silently -- so fail here.
+      - name: Trailer v1 contract is stated exactly
+        run: |
+          set -euo pipefail
+          f=council/references/afk-contract.md
+          for line in \
+            'COUNCIL_VERDICT: <ID|NONE> | CONFIDENCE: <high|medium|low>' \
+            'COUNCIL_NEEDS: <comma-separated missing facts, or none>' \
+            'COUNCIL_TRAILER: v1' \
+            'COUNCIL_NEED: <one missing fact>' \
+            'COUNCIL_ACTION: <one line: what to do for the chosen option, or "none">' \
+            'COUNCIL_LOG: <path to the council log file, or none>'; do
+            grep -qxF -- "$line" "$f" || { echo "missing from $f: $line" >&2; exit 1; }
+            echo "ok  $line"
+          done
 
       # The package must carry the skill folder as its single top-level entry,
       # or the claude.ai upload rejects it.
