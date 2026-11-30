@@ -20,6 +20,7 @@ produces a **decision**, `dmad` produces a **reframing**, `review` produces a
 | **`dmad`** | Contrarian, First-Principles, Analogist, Outsider, Executor | Open or strategic questions where the *framing* may be wrong. Five reasoning **methods**, not five opinions |
 | **`review`** | Security Auditor, Correctness Hawk, Feasibility Analyst, Clarity Editor | Reviewing a concrete artifact — a diff, a plan, a PR |
 | custom | `--seats "a,b,c"` | Any mix of cards. A Judge is always added |
+| lite | `--lite` | Advocate + Skeptic, one round, then the Judge — 3 spawns, for small reversible decisions |
 
 More seats is not better. Five seats on a two-option question mostly produces
 restatement — prefer `classic` and spend the tokens on `--rounds 3`.
@@ -31,6 +32,7 @@ restatement — prefer `classic` and spend the tokens on `--rounds 3`.
 /council <question> --panel dmad --rounds 3
 /council <question> --research
 /council <question> --seats "advocate,skeptic,security,pragmatist"
+/council <question> --lite
 /council <question> --rounds 1 --quiet
 ```
 
@@ -40,7 +42,9 @@ restatement — prefer `classic` and spend the tokens on `--rounds 3`.
 | `--rounds N` | **2** | 1 = openings · 2 = + cross-examination · 3 = + closings |
 | `--research` / `--no-research` | auto | Force or suppress the web-research phase |
 | `--seats "a,b,c"` | — | Custom seat list (2–6) |
+| `--lite` | off | 3-spawn mode: Advocate + Skeptic, one round, Judge |
 | `--quiet` | off | Verdict block only |
+| `--caller afk` | — | Set by the afk skill: no questions, trailer v1 on every path |
 
 **Two rounds by default**, because round 1 only collects positions — round 2 is
 where a claim actually gets tested. A seat must quote a specific claim from
@@ -65,55 +69,63 @@ advisories, deprecations, or any checkable load-bearing claim. Skipped for
 purely internal or purely value questions — and it says which, rather than
 silently omitting it.
 
-Then two rules are enforced: **debaters may cite only the evidence pack and the
-brief**, and a debater needing an absent fact writes `NEED: <fact>` rather than
-inventing one. The Judge collects every `NEED:` line — they drive the confidence
+Findings are numbered `E1…En`. Then the ground rules apply to every seat,
+whether or not research ran: **no tools, no recollection of external facts**,
+every factual premise tagged `[E#]`, `[brief]` or `[assumption]`, and a debater
+needing an absent fact writes `NEED: <fact>` rather than inventing one. The
+Judge lists untagged factual claims as inadmissible. The Judge collects every `NEED:` line — they drive the confidence
 level and become the "would change this verdict" list.
 
 ## Output
 
 ```
 ## Council verdict — <question>
-`panel: classic · rounds: 2 · research: ran (7 findings)`
+`panel: classic · rounds: 2 · research: ran (7 findings) · spawns: 8`
 
 **Advocate** (medium): ...
 **Skeptic** (high): ...
 **Pragmatist** (high): ...
-**Round 2 movement:** Skeptic conceded the pool concern is bounded at current volume
+**Round 2:** Skeptic conceded the pool concern is bounded at current volume, quoting the Pragmatist's load figure
 **Open questions:** actual p99 job duration under load
 
 ### Verdict — confidence: MEDIUM
-...
+B — ...
 
 **Recommended action:** ...
 **Would change this verdict:** ...
 **Evidence:** ...
 ```
 
-Every council is appended to `council_log_YYYY-MM-DD.md`, **before** the verdict
-is acted on. See
+Every council writes its own log, `council_log_<YYYYMMDD-HHMMSS>_<slug>.md`,
+**before** the verdict is acted on — one file per run, so concurrent councils
+never interleave. See
 [`council/references/examples.md`](council/references/examples.md) for a full
 worked council, brief to logged verdict.
 
 ## Called from the `afk` skill
 
-[`afk-skill`](https://github.com/pdrakeweb/afk-skill) delegates medium-stakes
-decisions here while the user is away. In that mode the council runs `--quiet`,
-never asks clarifying questions (nobody is there to answer), and appends a
-machine-readable last line:
+[`afk-skill`](https://github.com/pdrakeweb/afk-skill) delegates decisions here
+while the user is away, invoking council with `--caller afk`. In that mode the
+council runs `--quiet`, never asks a clarifying question (nobody is there to
+answer, and asking is how an AFK session stalls), skips the "do not convene"
+gate, and **always** ends with the trailer v1 lines — including when the Judge
+or every seat fails:
 
 ```
-COUNCIL_VERDICT: <option> | CONFIDENCE: <high|medium|low>
+COUNCIL_VERDICT: B | CONFIDENCE: medium
+COUNCIL_NEEDS: current acks_late setting
+COUNCIL_TRAILER: v1
+COUNCIL_NEED: current acks_late setting
+COUNCIL_ACTION: Read the Celery acks_late setting before writing any pgmq code
+COUNCIL_LOG: council_log_20261130-143200_celery-migration.md
 ```
 
-plus `COUNCIL_NEEDS: <missing facts, or none>`, which becomes the "questions the
-council couldn't answer" section of your return briefing.
-
-A `low`-confidence verdict tells `afk` to escalate and defer rather than act.
-In that mode the council never asks a clarifying question — there is nobody
-there to answer, and asking is exactly how an AFK session stalls. The research
-phase still runs on its normal heuristics: an AFK council is *more* dependent on
-it, since nobody is present to catch a stale premise.
+The first two lines are unchanged from earlier versions. The `COUNCIL_NEED`
+lines become the "questions the council couldn't answer" section of your
+return briefing. A `low` verdict — and `NONE` is always `low` — tells `afk` to
+block and escalate rather than act. afk uses `--lite` for trivially reversible
+decisions. The full contract is
+[`council/references/afk-contract.md`](council/references/afk-contract.md).
 
 The skills are independent — `council` works standalone, and `afk` degrades
 gracefully to a flagged best-effort decision if `council` is not installed.
@@ -148,7 +160,9 @@ git tag v0.2.0 && git push origin v0.2.0
 
 The `release` workflow builds the package — which is also the validation, since `build.sh` refuses
 to package on a naming, description or version-stamp problem — **refuses to publish if the tag
-disagrees with the version stamps**, and attaches `council.skill` and `council.zip` to a GitHub
+disagrees with the version stamps** (on manual runs too, which build the
+requested tag rather than the default branch), refuses to overwrite an existing
+release, and attaches `council.skill` and `council.zip` to a GitHub
 Release. It can also be run manually from the Actions tab.
 
 ## Build and deploy
@@ -174,8 +188,10 @@ The two verbs are different targets and it matters which you want:
 ./build.sh --zip
 ```
 
-`build.sh` and `build.ps1` produce **byte-identical archive contents** — same
-entry set, same file bytes — so it doesn't matter which one runs. Both validate
+`build.sh` and `build.ps1` run the same validations and produce the same
+archive layout — the skill folder as the single top-level entry, with the
+same file contents — so it doesn't matter which one runs. The archive bytes
+themselves can differ with the zip tool used. Both validate
 before packaging and refuse to build on: a folder name that doesn't match the
 frontmatter `name:`, a name breaking Anthropic's rules, an empty or >1024-char
 description, or the two version stamps disagreeing.
@@ -205,7 +221,7 @@ alone does not recall a bad release.
 
 ## Honest limitation
 
-All four agents are the same underlying model. Their disagreement is stylistic
+All seats and the Judge are the same underlying model. Their disagreement is stylistic
 and structural, not architectural — **correlated blind spots survive the
 debate**. A council raises the floor on rigour; it is not an independent audit
 and not a substitute for a domain expert. The skill states this in its own

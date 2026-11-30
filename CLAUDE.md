@@ -59,7 +59,7 @@ Then `git tag vX.Y.Z`.
 ```
 
 ```bash
-./build.sh               # POSIX counterpart; byte-identical archive contents
+./build.sh               # POSIX counterpart; same validations and archive layout
 ./build.sh --zip
 ```
 
@@ -105,33 +105,41 @@ touching `council/`.
 
 ## The contract with afk-skill — do not break silently
 
-`afk-skill` parses these trailer lines from a council run:
+`afk-skill` invokes council with `--caller afk` and parses the trailer v1
+lines at the end of the reply. The single statement of the contract is
+`council/references/afk-contract.md`; `validate.yml` fails if that file stops
+stating these lines exactly:
 
 ```
-COUNCIL_VERDICT: <option> | CONFIDENCE: <high|medium|low>
+COUNCIL_VERDICT: <ID|NONE> | CONFIDENCE: <high|medium|low>
 COUNCIL_NEEDS: <comma-separated missing facts, or none>
+COUNCIL_TRAILER: v1
+COUNCIL_NEED: <one missing fact>
+COUNCIL_ACTION: <one line: what to do for the chosen option, or "none">
+COUNCIL_LOG: <path to the council log file, or none>
 ```
 
-One additive case (0.3.0): if the Judge fails in `afk` mode, the orchestrator
-emits the trailer mechanically with `COUNCIL_VERDICT: NONE | CONFIDENCE: low`
-— a status line, not a ruling. `afk` consumes the trailer by CONFIDENCE, not
-by the verdict token: `low` means do not proceed, so `NONE` paired with `low`
-fails closed (do not proceed — block the item and escalate it in the return briefing). Verified against `afk-skill`'s SKILL.md
-on 2026-10-14; `afk-skill` 0.4.0 names the `NONE` case explicitly.
-
-Changing either line's format is a **major** version bump, and `afk-skill`'s
-SKILL.md must be updated in the same session. Adding a new trailer is additive
-(minor). `afk` treats `low` confidence as "do not proceed: block the item and escalate it in the return briefing" — if the
-confidence vocabulary ever changes, `afk`'s handling of it changes too.
+- The first two lines are byte-compatible with the pre-v1 format; v1 (0.5.0)
+  added the last four lines, constrained `<option>` to an option ID from the
+  brief (or `SHIP` / `SHIP_WITH_FIXES` / `DO_NOT_SHIP` for `review`), and made
+  the trailer mandatory on **every** path with `--caller afk` — Judge
+  failure, all seats failing, sub-agents unavailable, and an uncouncillable
+  question all emit `NONE | low`. Adding lines is additive (minor).
+- Changing the format or meaning of an existing line is a **major** version
+  bump, and `afk-skill` must be updated in the same session.
+- `afk` consumes the trailer by CONFIDENCE: `high`/`medium` proceed with the
+  verdict's option, `low` blocks and escalates. `NONE` is always paired with
+  `low`, so it fails closed. A missing or malformed trailer, or an ID afk did
+  not put in the brief, is treated as `low` on the afk side.
 
 **Ship the pair together.** Companion changes in the two repos merge in the
 same session and are distributed together (both packages rebuilt and
 re-uploaded), so no installed copy consumes a format the other has not
 shipped.
 
-`COUNCIL_NEEDS` becomes the "questions the council couldn't answer" section of
-the user's return briefing, so it must be populated honestly: it is the list of
-things only the user can close.
+`COUNCIL_NEED` lines become the "questions the council couldn't answer"
+section of the user's return briefing, so they must be populated honestly:
+they are the list of things only the user can close.
 
 When called by `afk`, the council **must not ask a clarifying question** — there
 is nobody there to answer, and asking is exactly how an AFK session stalls. This
@@ -140,14 +148,21 @@ is a correctness property of the integration, not a stylistic preference.
 ## Invariants
 
 - Debaters get the **brief only** — never the session transcript, never each
-  other's output in round 1, never a hint about the preferred answer. Leaking
-  session context is the failure that makes the whole skill theatre.
+  other's output in round 1, never a hint about the preferred answer. Options
+  get neutral IDs in shuffled order; the orchestrator's lean goes in the log
+  only. Leaking session context is the failure that makes the whole skill
+  theatre.
+- Debaters and the Judge run under the **ground rules** in `roles.md`: no
+  tools (except reading a transcript file the prompt names), no recollection
+  of external facts, every factual premise tagged. The Judge sees seats by
+  number, without role names or self-rated confidence.
 - **Round 2 is the default and should stay that way.** Round 1 only collects
   positions; round 2 is where a claim gets tested and where concessions happen.
   Dropping to 1 round is a latency concession, not a quality-neutral default.
 - **Evidence discipline is enforced in the role cards, not just described.**
-  When an evidence pack exists, debaters may cite only it and the brief; a
-  missing fact becomes a `NEED:` line, never an invention. This is the whole
+  Debaters may cite only the evidence pack (numbered `E1…En`) and the brief,
+  pack or no pack; a missing fact becomes a `NEED:` line, never an invention,
+  and the Judge rules untagged factual claims inadmissible. This is the whole
   reason the research phase is worth its cost — remove it and the pack becomes
   decoration that a debater can talk over.
 - **The Researcher takes no position.** If it starts recommending, it has become
@@ -165,8 +180,12 @@ is a correctness property of the integration, not a stylistic preference.
 - The Judge runs **after** the debaters, in a clean context, and is the only
   seat allowed to rule. If the Judge fails, the skill reports LOW confidence —
   it does not rule from the orchestrating session's own (biased) context.
-- Confidence is assigned **from the rubric only**. Never inflate to sound
+- Confidence is assigned **from the rubric only**, checked low → high →
+  medium. Convergence counts toward high only when each concession quotes
+  what moved it — every seat is the same model. Never inflate to sound
   decisive; `low` must always name the missing information.
+- The review disposition rule lives in one place: the Judge card in
+  `roles.md`. SKILL.md and the review panel section point to it.
 - Log **before** acting on a verdict.
 - A missing debater is disclosed in the verdict block and the log — never
   silently backfilled by the orchestrator.

@@ -1,7 +1,11 @@
-# Worked example
+# Worked examples
 
-A full council, from a vague prompt to a logged verdict. Use this to calibrate
-brief length, summary length, and how blunt the verdict should be.
+A full council, from a vague prompt to a logged verdict, followed by three
+shorter runs: a round-2 exchange, a `--lite` run, and an afk-caller run with
+its trailer. Use them to calibrate brief length, summary length, and how blunt
+the verdict should be.
+
+# Example 1 — classic, one round
 
 > Run as `panel: classic · rounds: 1 · research: skipped` — the question turned
 > entirely on internal facts (this team, this cluster, these incidents), so the
@@ -45,30 +49,35 @@ CONSTRAINTS (facts, not preferences)
 ```
 
 Note what is *not* in the brief: any hint that the session already leaned
-toward pgmq. That omission is the whole point.
+toward pgmq. That lean goes in the log as **Orchestrator prior** and nowhere
+else. (The IDs here happen to read in a natural order; in a real run they are
+shuffled, and the mapping is logged.)
 
 ## Step 1 — Research: skipped
 
 The question turned entirely on internal facts, so the research heuristics
 declined to run (see the note at the top). No evidence pack; the debaters
-argue from the brief alone.
+argue from the brief alone, and the ground rules still apply: every factual
+premise is tagged `[brief]` or `[assumption]`.
 
 ## Step 2 — Openings (parallel, clean contexts)
 
 **Advocate** returned:
 
 ```
-POSITION: Option B — move to pgmq; the lost-task incidents are a durability
+POSITION: B — move to pgmq; the lost-task incidents are a durability
 problem and Postgres already gives us the transaction they need.
 REASONING:
 - The two incidents share a mechanism: Celery acks tasks before the work
-  commits, so a restart drops in-flight work. pgmq lets the enqueue and the
-  business write share one transaction — the failure mode stops existing.
-- Removes Redis entirely: one less managed service, one less thing to page on.
+  commits, so a restart drops in-flight work [brief + assumption: the ack
+  timing is inferred, not stated]. pgmq lets the enqueue and the business
+  write share one transaction — the failure mode stops existing [assumption].
+- Removes Redis entirely: one less managed service, one less thing to page
+  on [brief].
 - PII stays in Postgres, inside the VPC — compliance is unchanged, not merely
-  satisfiable.
-- 20% CPU headroom covers 2M jobs/day; pgmq's cost is a row insert and a
-  SKIP LOCKED read, not a new engine.
+  satisfiable [brief].
+- 20% CPU headroom covers 2M jobs/day [brief]; pgmq's cost is a row insert
+  and a SKIP LOCKED read, not a new engine [assumption].
 STRONGEST COUNTER TO MY OWN VIEW: 40 job types means 40 migrations, and a
 half-migrated system runs two queues at once — the riskiest state of all.
 WOULD CHANGE MY MIND: evidence that per-type migration is impractical (shared
@@ -80,17 +89,20 @@ CONFIDENCE: medium
 **Skeptic** returned:
 
 ```
-POSITION: The durability argument is sound but the migration is being costed
-as if it were free; the load-bearing assumption is that Postgres headroom
-today survives queue traffic plus growth.
+POSITION: NONE — the durability argument for B is sound but the migration is
+being costed as if it were free; A's cheap fix is untried and C is unstaffed.
 REASONING:
-- Load-bearing assumption: "20% CPU headroom" is measured without the queue.
+- Load-bearing assumption of B: "20% CPU headroom" [brief] is measured
+  without the queue.
   Trigger: pgmq polling at high frequency across 40 job types adds constant
   read load; if headroom drops below ~10%, the queue and the primary database
   fail together — a shared-fate risk Celery+Redis does not have.
-- The incidents are attributed to Celery, but ack-before-commit is a
-  CONFIGURATION choice. `acks_late=True` plus idempotent tasks fixes it
-  without a migration. This is unproven, not wrong — nobody said they tried.
+- Load-bearing assumption of A's rejection: the incidents are attributed to
+  Celery, but ack-before-commit is a CONFIGURATION choice. `acks_late=True`
+  plus idempotent tasks fixes it without a migration [assumption]. This is
+  unproven, not wrong — nobody said they tried.
+- Load-bearing assumption of C: that the team can run SQS; nobody has
+  [brief], and PII-in-VPC adds endpoint work [brief].
 - Trigger for a worse outcome: a long-running job holds a Postgres connection
   from a bounded pool; at 40 job types the pool becomes the new bottleneck.
 - Retention: 2M jobs/day of queue rows means vacuum pressure. Nobody costed it.
@@ -107,18 +119,18 @@ CONFIDENCE: high
 **Pragmatist** returned:
 
 ```
-POSITION: Option B, but not as a migration — as a strangler. Move the 3 job
+POSITION: B — cheapest viable: a strangler, not a migration. Move the 3 job
 types involved in the incidents first; leave the other 37 on Celery
 indefinitely.
 REASONING:
-- 40 job types is weeks-to-months of calendar time and a long dual-queue
-  window. That window is where outages live. Nobody has budgeted for it.
-- Option C is out on staffing alone: zero SQS experience across 4 engineers,
-  and PII-in-VPC means VPC endpoints and a compliance review — that is a
-  quarter, not a sprint.
+- 40 job types [brief] is weeks-to-months of calendar time and a long
+  dual-queue window [assumption]. That window is where outages live. Nobody has budgeted for it.
+- Option C is out on staffing alone: zero SQS experience across 4 engineers
+  [brief], and PII-in-VPC [brief] means VPC endpoints and a compliance
+  review — that is a quarter, not a sprint [assumption].
 - The incident-causing jobs are a small, identifiable set. Fixing those buys
   most of the value in days, not weeks.
-- Killing Redis saves $400/mo. That is not a reason to do anything; it is a
+- Killing Redis saves $400/mo [brief]. That is not a reason to do anything; it is a
   rounding error against four engineers' time.
 STRONGEST COUNTER TO MY OWN VIEW: running two queue systems permanently is a
 real ongoing tax, and "temporary" dual-stacks have a way of becoming the
@@ -141,6 +153,9 @@ Closings exist only under `--rounds 3`.
 
 ## Step 5 — Judge
 
+The Judge saw the seats as Seat 1 (Skeptic), Seat 2 (Pragmatist), Seat 3
+(Advocate) — numbers only, without the CONFIDENCE lines.
+
 ```
 REAL DISAGREEMENT: Not whether pgmq is durable — all three accept that — but
 whether the durability win requires migrating 40 job types or 3.
@@ -152,12 +167,16 @@ staging run at production volume). VALUE: tolerance for permanently running
 two queue systems versus tolerance for a long migration window.
 
 EVIDENCE WEIGHT: no evidence pack — research skipped; all claims rest on the
-brief's stated facts.
+brief's stated facts or are tagged as assumptions.
 
-OPEN NEEDS: the current `acks_late` setting (Skeptic) — resolvable by reading
-the config, named in the verdict as the first check.
+INADMISSIBLE: none — every factual premise was tagged. Note that Seat 3's
+"acks before the work commits" and Seat 1's "acks_late fixes it" are both
+[assumption]; neither is established.
 
-VERDICT: Move the 3 incident-implicated job types to pgmq; do not migrate the
+OPEN NEEDS: the current `acks_late` setting (Seat 1) — load-bearing;
+resolvable by reading the config, named in the verdict as the first check.
+
+VERDICT: B — Move the 3 incident-implicated job types to pgmq; do not migrate the
 other 37 on this evidence. The Pragmatist's strangler and the Advocate's
 mechanism agree — the transactional enqueue is what fixes the incidents, and
 it fixes them for 3 jobs as well as for 40. The Skeptic's headroom objection
@@ -166,10 +185,12 @@ before anything is committed. The Skeptic's `acks_late` point should be
 checked FIRST — if it is untried, the cheap fix has not been ruled out and
 even the 3-job migration may be unnecessary.
 
-CONFIDENCE: MEDIUM — "genuine unresolved disagreement, but one option is
-still better on the stated constraints; or the decision hinges on a fact that
-is cheap to check." Both open facts are cheap: one config read, one staging
-run.
+MITIGATIONS: none (not a review panel)
+
+CONFIDENCE: MEDIUM — LOW did not match (one load-bearing NEED, no value
+deadlock); HIGH did not match (an open NEED). "The decision hinges on a fact
+that is cheap to check." Both open facts are cheap: one config read, one
+staging run.
 
 RECOMMENDED ACTION: Read the two incident postmortems and the current Celery
 `acks_late` setting today. If acks are early and untried, fix the config and
@@ -180,7 +201,7 @@ occurring (→ migrate the 3 jobs immediately, confidence rises). Or a staging
 run showing Postgres headroom below 10% under queue load (→ pgmq is off the
 table entirely, revisit C despite the staffing cost).
 
-HOLLOW SELF-COUNTERS: none — all three named real weaknesses.
+HOLLOW SELF-COUNTERS: none — all three seats named real weaknesses.
 ```
 
 ## Step 6 — Report
@@ -190,22 +211,22 @@ output above:
 
 ```markdown
 ## Council verdict — Migrate background jobs off Celery to pgmq, SQS, or stay?
-`panel: classic · rounds: 1 · research: skipped — internal facts`
+`panel: classic · rounds: 1 · research: skipped — internal facts · spawns: 4`
 
 **Advocate** (medium): Option B — pgmq inside the existing Postgres;
 transactional enqueue ends the lost-task incident class, and retiring Redis
 is a bonus.
-**Skeptic** (high): None of the three options yet — Postgres headroom is
+**Skeptic** (high): NONE of the three options yet — Postgres headroom is
 unvalidated and `acks_late=True` was never tried; the migration is being
 costed as if it were free.
 **Pragmatist** (high): Option B as a strangler — move the 3 incident jobs,
 leave the other 37 on Celery; Option C is out on staffing and compliance.
 
-**Round 2 movement:** none — round 2 did not run
+**Round 2:** not run
 **Open questions:** the current `acks_late` setting in the Celery config (Skeptic)
 
 ### Verdict — confidence: MEDIUM
-Move the 3 incident-implicated job types to pgmq; do not migrate the other
+B — Move the 3 incident-implicated job types to pgmq; do not migrate the other
 37 on this evidence. Check `acks_late` first — if it is untried, the cheap
 fix has not been ruled out and even the 3-job migration may be unnecessary.
 
@@ -218,26 +239,33 @@ migrate the 3 jobs now. Staging headroom below 10% → pgmq is off the table.
 
 ## Step 7 — Log entry
 
+Written to `council_log_20261130-143200_celery-migration.md`:
+
 ```markdown
-## 14:32 — Migrate background jobs off Celery to pgmq, SQS, or stay?
-- **Config:** panel classic · rounds 1 · research skipped
+# Council log — Migrate background jobs off Celery to pgmq, SQS, or stay?
+- **Run:** 2026-11-30 14:32 UTC · log council_log_20261130-143200_celery-migration.md · transcripts council_run_20261130-143200_celery-migration/
+- **Config:** panel classic · rounds 1 · research skipped — internal facts · lite no
 - **Invoked by:** user
-- **Brief:** 3 options (Celery / pgmq / SQS); 4 engineers, no SQS experience;
-  2M jobs/day, p99 30s; 2 lost-task incidents in 6mo; PII must stay in VPC;
-  Postgres at 20% CPU headroom; no deadline.
+- **Option IDs:** A → stay on Celery · B → pgmq · C → SQS
+- **Orchestrator prior:** leaned B before spawning (not shown to seats or Judge)
+- **Brief:** 3 options; 4 engineers, no SQS experience; 2M jobs/day, p99 30s;
+  2 lost-task incidents in 6mo; PII must stay in VPC; Postgres at 20% CPU
+  headroom; no deadline.
 - **Evidence:** none — research skipped (question turned on internal facts).
+- **Judge seat numbers:** 1 → Skeptic · 2 → Pragmatist · 3 → Advocate
 - **Advocate:** B (pgmq) (medium) — transactional enqueue removes the
   lost-task mechanism; drops Redis; PII stays in VPC.
-- **Skeptic:** headroom assumption unvalidated (high) — queue load measured
-  without queue; shared-fate risk; `acks_late=True` never tried; vacuum
-  pressure uncosted.
+- **Skeptic:** NONE (high) — headroom unvalidated; shared-fate risk;
+  `acks_late=True` never tried; vacuum pressure uncosted.
 - **Pragmatist:** B as a strangler, 3 jobs not 40 (high) — 40-type migration
   is a months-long dual-queue window; C blocked on staffing + compliance.
-- **Round 2 movement:** n/a
+- **Round 2:** not run (`--rounds 1`)
+- **Round 3:** not requested
+- **Inadmissible claims:** none
 - **Open questions (NEED):** current `acks_late` setting in the Celery config
-  (Skeptic) — no seat could establish it from the brief.
-- **Verdict:** Migrate the 3 incident-implicated jobs only; check `acks_late`
-  first — confidence **MEDIUM**
+  (load-bearing).
+- **Verdict:** B — migrate the 3 incident-implicated jobs only; check
+  `acks_late` first — confidence **MEDIUM**
 - **Recommended action:** Read the 2 postmortems + current `acks_late` config
   today; if untried, fix config and re-evaluate in 30 days.
 - **Would change this verdict:** `acks_late` already on and incidents persist
@@ -284,3 +312,103 @@ manufacture missing facts.
   because the Judge wanted to hedge.
 - The recommended action is a **thing to read**, not a thing to build. That is
   frequently the right answer and the council should not be embarrassed by it.
+
+---
+
+# Example 2 — the round-2 exchange Example 1 skipped
+
+Same brief, `--rounds 2`. Each seat receives the path
+`council_run_<id>/round1.md` and reads every opening, including its own. The
+Advocate's round-2 output, abridged:
+
+```
+POSITION: B — unchanged, but narrowed to the 3 incident job types.
+REASONING:
+- Rebutting the Skeptic's "`acks_late=True` plus idempotent tasks fixes it
+  without a migration": `acks_late` re-delivers on restart, but it does not
+  make the enqueue atomic with the business write [assumption], so the
+  double-write window the incidents exposed stays open.
+- Conceding the Pragmatist's "40 job types is weeks-to-months of calendar
+  time and a long dual-queue window": that moved me from "migrate" to
+  "migrate the 3", because the dual-queue window is the riskiest state [brief:
+  40 job types].
+STRONGEST COUNTER TO MY OWN VIEW: my rebuttal of `acks_late` is itself an
+assumption; nobody has read the incident postmortems.
+WOULD CHANGE MY MIND: a postmortem showing the lost tasks were re-delivery
+failures, not double-writes.
+NEED: what the two incident postmortems say the lost tasks were.
+CONFIDENCE: medium
+```
+
+What the Judge can do with this that it could not with round 1:
+
+- The Advocate's concession **quotes what moved it**, so it counts toward
+  convergence. A bare "fair point" would not.
+- The `acks_late` question is now a clean factual disagreement with a named
+  check (the postmortems). It stays a NEED however many rounds run — rounds
+  surface disagreement, they do not manufacture missing facts — so confidence
+  stays MEDIUM until someone reads the postmortems.
+
+Round 3 under `--rounds 3`: the Advocate changed position (narrowed), so the
+mechanical rule says run closings.
+
+---
+
+# Example 3 — `--lite`
+
+`/council "Default the export format to CSV or JSON?" --lite` — a setting the
+user can change in one click, no external state. Configuration line:
+`panel: lite · rounds: 1 · research: skipped — internal preference · spawns: 3`.
+
+```
+## Council verdict — Default export format: A (JSON) or B (CSV)?
+`panel: lite · rounds: 1 · research: skipped — internal preference · spawns: 3`
+
+**Advocate** (medium): B — the brief says the main consumers are spreadsheet
+users [brief]; CSV opens without a converter.
+**Skeptic** (medium): B survives best — A's load-bearing assumption is that
+consumers parse JSON, which the brief does not establish; B's is that the data
+is flat, which the brief does establish [brief].
+
+**Round 2:** not run (lite)
+**Open questions:** none
+
+### Verdict — confidence: MEDIUM
+B — CSV as the default; JSON stays one click away. Both seats rest on the
+brief's statement about consumers. A lite run has no cross-examination, so the
+convergence cannot count toward HIGH.
+
+**Recommended action:** Set the default to CSV and note it in the changelog.
+**Would change this verdict:** a consumer survey showing most exports feed
+scripts, not spreadsheets.
+```
+
+---
+
+# Example 4 — called by afk (`--caller afk`)
+
+afk routed a decision with a pre-built brief and option IDs `A` and `B`. The
+reply is `--quiet`, so it starts at the verdict, and ends with the trailer:
+
+```
+### Verdict — confidence: LOW
+NONE — The choice between A (pin the dependency) and B (upgrade and patch the
+two call sites) turns on whether the upgrade's breaking change touches the
+billing path, which the brief does not establish and research could not find.
+
+**Recommended action:** none until the billing call sites are checked.
+**Would change this verdict:** confirmation that billing does not call the
+changed API → B at medium.
+
+COUNCIL_VERDICT: NONE | CONFIDENCE: low
+COUNCIL_NEEDS: whether billing calls the changed serialize() API, the upgrade's migration notes for 4.x
+COUNCIL_TRAILER: v1
+COUNCIL_NEED: whether billing calls the changed serialize() API
+COUNCIL_NEED: the upgrade's migration notes for 4.x
+COUNCIL_ACTION: none
+COUNCIL_LOG: council_log_20261130-021500_pin-or-upgrade.md
+```
+
+afk reads `low`, blocks the item, and puts the two `COUNCIL_NEED` lines in the
+return briefing. A `NONE` here is a ruling that no option can be chosen on this
+record; afk handles it exactly like a Judge failure, because both are `low`.
