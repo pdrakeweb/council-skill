@@ -1,28 +1,23 @@
 ---
 name: "council"
-version: "0.4.0"
+version: "0.5.0"
 license: MIT
 description: >
-  Convene a council of sub-agents that debate a hard question across multiple
-  rounds and return a verdict with a confidence level. Selectable panels:
-  classic (Advocate / Skeptic / Pragmatist), dmad (five diverse reasoning
-  methods), review (security, correctness, feasibility, clarity), or custom
-  seats. Debaters open in clean parallel contexts, then cross-examine each
-  other; a Judge rules with high/medium/low confidence and a recommended
-  action. Includes an optional deep web-research phase that builds a cited
-  evidence pack before the debate, so the panel argues over facts rather than
-  recollection. Do NOT use for questions with a single verifiable answer, for
-  decisions that are cheap to reverse, or as a substitute for reading the code
-  or running a test — a council debates a judgement call, it does not
-  establish a fact.
-when_to_use: >
   Use on "council this", "convene the council", "debate this", "argue both
-  sides", "red-team this", "stress-test this decision", "get multiple
-  opinions", "what would a skeptic say", or any architectural, strategic, or
-  high-consequence choice — roughly, anything that would earn an ADR. Also
-  invoked by the afk skill for decisions and questions arising while the user
-  is away, and by the android-app-development skill for choices a non-expert
-  user cannot evaluate themselves.
+  sides", "stress-test this decision", "get multiple opinions", "what would a
+  skeptic say", or for an architectural, strategic, or high-consequence choice
+  that would earn an ADR. Sub-agents debate in clean parallel contexts,
+  cross-examine each other, and a Judge rules with high/medium/low confidence
+  and a recommended action; an optional research phase first builds a cited
+  evidence pack so the panel argues over facts. Panels: classic, dmad, review
+  (artifact review), custom seats, and a 3-spawn --lite mode. Not for questions
+  with a single verifiable answer, decisions that are cheap to reverse,
+  security red-team engagements, or as a substitute for reading the code or
+  running a test.
+when_to_use: >
+  Also invoked by the afk skill (with --caller afk) for decisions and
+  questions arising while the user is away, and by the
+  android-app-development skill for choices a non-expert user cannot evaluate.
 ---
 
 # Council
@@ -42,7 +37,7 @@ Convene when **at least two** are true:
 - The decision is expensive to reverse (schema, public API, dependency, hire).
 - Reasonable experts would disagree.
 - You notice yourself pattern-matching to the first plausible answer.
-- The user asked for a debate, red-team, or second opinion.
+- The user asked for a debate, red-team of a plan, or second opinion.
 - Another skill routed a decision or question here — the `afk` skill for
   decisions arising while the user is away, or the `android-app-development`
   skill for choices a non-expert user cannot evaluate themselves.
@@ -50,7 +45,14 @@ Convene when **at least two** are true:
 **Do not convene** for questions with a checkable answer (run the test, read
 the code, grep it), for pure preference with no downside, or when speed matters
 more than rigour. Say so in one line and answer directly — a council on a
-trivial question burns tokens and buries the real answer.
+trivial question burns tokens and buries the real answer. **Exception:** with
+`--caller afk` this gate is skipped (`references/afk-contract.md`).
+
+**Capability check.** A council needs the Agent tool (or the runtime's
+equivalent) to spawn sub-agents. If it is unavailable here — for example, the
+council was invoked from inside a sub-agent — say so plainly and do not
+simulate seats in your own context. With `--caller afk`, emit the `NONE | low`
+trailer.
 
 ## Invocation
 
@@ -59,25 +61,37 @@ trivial question burns tokens and buries the real answer.
 /council <question> --panel dmad --rounds 3
 /council <question> --research
 /council <question> --seats "advocate,skeptic,security,pragmatist"
+/council <question> --lite
 /council <question> --rounds 1 --quiet
 ```
 
 | Flag | Default | Effect |
 |------|---------|--------|
 | `--panel <name>` | `classic` | Which seats debate. See **Panels** below. |
-| `--rounds N` | **2** | 1 = openings only. 2 = openings + cross-examination. 3 = adds closing statements. Max 3. |
+| `--rounds N` | **2** | 1 = openings only. 2 = openings + cross-examination. 3 = adds closings when round 2 was contested (Step 4). Max 3. |
+| `--lite` | off | Advocate + Skeptic, one round, then the Judge: 3 spawns. Research only if `--research` forces it. Same report and trailer. For decisions that are trivially reversible (one command, no external state, nothing built on top). Overrides `--panel`, `--rounds` and `--seats`. |
 | `--research` / `--no-research` | auto | Force or suppress the web-research phase (see **Research phase**). |
 | `--seats "a,b,c"` | — | Custom seat list, overriding `--panel`. 2–6 seats. Names resolve against `references/roles.md` (see **Custom seats** below). |
 | `--quiet` | off | Print the verdict block only. The log still records everything. |
+| `--caller afk` | — | Called by the `afk` skill: no questions, gate skipped, trailer v1 on every path. Full contract: `references/afk-contract.md`. |
 
 Anything not recognized as a flag is the question. If no question is present,
-ask for one — never invent it.
+ask for one — never invent it (with `--caller afk`, emit `NONE | low` instead).
 
-**Cost envelope.** A run costs (seats × rounds) + 1 Judge invocation, plus 1
-Researcher when the research phase runs: classic at the default 2 rounds is
-7, or 8 with research; dmad at 3 rounds is 16, or 17 with research. If the
-stakes do not justify that spend, do not convene — answer directly and say
-why.
+**Cost envelope.** A run costs (seats × rounds) + 1 Judge spawn, plus 1
+Researcher when the research phase runs. Rough token cost, including each
+spawn's harness overhead — estimates, not measurements:
+
+| Run | Spawns | Rough tokens |
+|---|---|---|
+| `--lite` | 3 | ~30–45k |
+| classic, 2 rounds, no research | 7 | ~70–100k |
+| classic, 2 rounds, research | 8 | ~100–180k |
+| dmad, 3 rounds, research | 17 | ~250–350k |
+
+Deep research alone is ~30–100k. If the stakes do not justify the spend, do
+not convene — answer directly and say why. State the expected spawn count in
+the configuration line.
 
 ## Panels
 
@@ -91,6 +105,7 @@ line before spawning.
 | **`dmad`** | Contrarian, First-Principles, Analogist, Outsider, Executor | Diverse-method deliberation for open or strategic questions where the framing itself may be wrong. Five *reasoning methods*, not five opinions. |
 | **`review`** | Security Auditor, Correctness Hawk, Feasibility Analyst, Clarity Editor | Reviewing a concrete artifact — a diff, a plan, a design doc, a PR. Each seat owns a failure category. |
 | **custom** | `--seats "..."` | Mix any cards from `references/roles.md`. A Judge is always added. |
+| **lite** | `--lite`: Advocate, Skeptic | A small, reversible decision. One round, no cross-examination. |
 
 Panel choice is a real fork: `classic` produces a **decision**, `dmad` produces
 a **reframing**, `review` produces a **findings list**. Choosing `review` for a
@@ -123,50 +138,8 @@ rewrite it before spawning and note the rewrite in the log.
 More seats is not better. Five seats on a question with two real options mostly
 produces restatement. Prefer `classic` and spend the tokens on `--rounds 3`.
 
-### Designing a panel for a new domain
-
-The built-in panels cover decisions (`classic`), reframing (`dmad`), and
-artifact review (`review`). Councils are also useful for research and
-fact-finding, drafting and editing, and grading or scoring work — jobs none
-of the three fits. When the question fits none of them, design a panel
-instead of forcing one:
-
-1. **Name the job.** One of: decide between options, find and verify facts,
-   produce or improve a draft, or score work against a standard. The job
-   picks the output contract: the debater contract for decisions, the
-   findings contract for review. For the other jobs, write the contract
-   before the cards (step 4) — a panel whose seats return incompatible
-   shapes cannot be judged.
-2. **List how the work can be wrong.** Four to six failure modes specific to
-   the domain, not generic risks. Fact-finding: a single source repeated as
-   corroboration, stale figures, a primary source nobody read. Grading:
-   rubric drift, halo effects, criteria applied unevenly. Each seat will
-   own one.
-3. **Assign one seat per failure mode that can change the outcome.** Three
-   to five seats. If two candidate seats would catch the same failures,
-   merge them. If a failure mode that matters has no seat, name it in the
-   Judge's brief as a known gap — or the panel is not ready.
-4. **Write each card in the roles.md format** — a one-line job, the
-   categories it owns and no others, rules, and the output contract from
-   step 1. The custom-seat rules apply: a card assigns a failure category
-   or a stance to test, never a conclusion. Every card gives its seat a way
-   to report "nothing found" in its category — the equivalent of
-   CHECKED CLEAN — and a NEED line.
-5. **Set the Judge's synthesis to match the job.** Decide: verdict +
-   confidence, as usual. Verify facts: a consolidated claim list, each
-   claim marked corroborated / single-source / contradicted, with
-   confidence set by the weakest load-bearing claim. Draft: an editorial
-   ruling — accept, revise (with the revision list), or reject — never a
-   merged average of the seats' styles. Grade: one score per criterion,
-   each resting on evidence quoted from the work; where seats diverge
-   widely on a criterion, the Judge rules from the cited evidence, never
-   by averaging.
-
-Example rosters for research, writing, and grading are in
-`references/roles.md`, under *Panel design for other domains* — one-line
-jobs and owned categories per seat. Expand a roster line into a full card
-(step 4) before spawning, and log the design — job, failure modes, cards —
-with the council log entry, as with improvised seats.
+When the question is research, drafting, or grading rather than a decision or
+a review, design a panel: `references/panel-design.md`.
 
 ## Research phase
 
@@ -175,64 +148,44 @@ checkable facts**, that is a liability: a confident council built on stale
 recollection is worse than no council, because the debate launders the error
 into a verdict. The research phase fixes the facts first.
 
-### When it runs
-
-**Auto-run** when the question depends on any of:
-
-- The current state of a library, tool, service, or standard — is it
-  maintained, what's the current major version, what replaced it
-- Pricing, quotas, limits, or SLAs
-- Benchmarks, performance claims, or capacity numbers
-- Security advisories, CVEs, breaking changes, deprecations
-- Anything a vendor or project announced, and roughly when
-- A claim in the user's own framing that is checkable and load-bearing
+**Auto-run** when the question depends on any of: the current state of a
+library, tool, service, or standard; pricing, quotas, limits, or SLAs;
+benchmarks or capacity numbers; security advisories, CVEs, breaking changes,
+deprecations; anything a vendor or project announced, and roughly when; a
+checkable, load-bearing claim in the user's own framing.
 
 **Skip** when the question is purely internal (this codebase, this team, this
 data), purely a value judgment, or when the brief already carries the facts.
 Say `research: skipped — <reason>` in one line rather than silently omitting it.
+`--research` / `--no-research` override the heuristics; `--lite` skips unless
+`--research` is given.
 
-`--research` forces it on; `--no-research` forces it off. Honour the flag over
-the heuristics.
+**How it runs.** Spawn **one Researcher** before the debaters, serially, with
+the sharpened question and the Researcher card from `references/roles.md`. Give
+it a real budget: several framings, primary sources (release notes,
+changelogs, advisories, official docs, the repo), primary over summary. It is
+the only seat that uses tools.
 
-### How it runs
-
-Spawn **one Researcher agent** before the debaters, with the sharpened question
-and the research card from `references/roles.md`. It runs first and serially —
-the debaters need its output. Give it a real budget: this is deep research, not
-one search. It should search several framings, follow into primary sources
-(release notes, changelogs, advisories, official docs, the repo itself), and
-prefer primary over summary.
-
-It returns an **evidence pack**:
+It returns an **evidence pack** with numbered findings:
 
 ```
-FINDINGS (each: claim — source URL — date — confidence)
-- <fact> — <url> — <YYYY-MM> — direct | inferred
+FINDINGS
+- E1: <claim> — <source URL> — <YYYY-MM> — direct | inferred
 CONTESTED: <where sources disagree, with both sides>
 COULD NOT ESTABLISH: <what was searched for and not found>
-STALENESS: <how time-sensitive these facts are; when they'd need rechecking>
+STALENESS: <how time-sensitive these facts are>
 ```
 
-Three rules the Researcher must follow, and the Judge must enforce:
+The Researcher must separate fact from inference, report what it could not
+find ("no CVEs since 2024" and "I couldn't find CVE data" point opposite ways),
+and date everything.
 
-1. **Separate FACT from INFERENCE.** A sourced claim and a plausible
-   extrapolation get different labels. Never blur them.
-2. **Report what could not be found.** Absence of evidence is a finding, and
-   often the most decision-relevant one — "no CVEs since 2024" and "I couldn't
-   find CVE data" point in opposite directions.
-3. **Date everything.** A fact without a date cannot be aged.
-
-### How the evidence is used
-
-The evidence pack is appended to the brief and given to **every** debater, so
-they argue over the same facts. Two consequences, both enforced:
-
-- **Debaters may cite only the evidence pack and the brief.** Anything else is
-  recollection and is inadmissible.
-- If a debater needs a fact that isn't there, it writes `NEED: <the fact>`
-  rather than inventing one. The Judge collects every `NEED:` line — those
-  become the "would change this verdict" list, and more than two of them is
-  grounds for `low` confidence on its own.
+**How the evidence is used.** The pack is appended to the brief and given to
+every debater, so they argue over the same facts. The **ground rules** in
+`references/roles.md` go on every debater and Judge card, pack or no pack:
+no tools, no recollection of external facts, every factual premise tagged
+`[E#]`, `[brief]` or `[assumption]`, and a missing fact becomes a `NEED:` line.
+The Judge lists untagged factual claims as inadmissible.
 
 ## Protocol
 
@@ -241,22 +194,43 @@ they argue over the same facts. Two consequences, both enforced:
 Restate it in one sentence, as a **decision between options** rather than an
 open prompt. "Should we move sessions from JWT to server-side?" beats "thoughts
 on auth?". If the prompt was vague, sharpen it and show the sharpened version
-before spawning — a bad frame wastes every seat.
+before spawning — a bad frame wastes every seat. (With `--caller afk`, the
+brief arrives built; use it as-is.)
 
-Assemble a **brief** (max ~400 words):
+Assemble a **brief** (max ~400 words, plus the review allowance below):
 
 - the sharpened question,
-- the candidate options, named A/B/C,
+- the candidate options, **given neutral IDs (A, B, C, …) in shuffled order** —
+  not the order the user listed them or the order you prefer them. Record the
+  ID mapping in the log. If the brief names an incumbent or a proposal, say so
+  as a fact ("A is the current system"), not as a preference,
 - hard constraints that are facts, not opinions (deadline, budget, stack,
   compliance, team size),
-- file paths or excerpts the debaters need,
+- excerpts the debaters need — inlined, since seats do not read files,
 - the evidence pack, if the research phase ran.
 
-The brief is the *only* context the debaters get. This is deliberate: they must
-not inherit your session's momentum toward a preferred answer.
+**Review panel artifact allowance.** A `review` brief also carries the
+artifact itself, inlined verbatim — the diff, or excerpts with `file:line`
+headers — up to about 1,500 lines. For a larger artifact, review the riskiest
+hunks and list what was excluded in the brief and the log, or split it into
+several reviews.
+
+The brief is the *only* context the debaters get. They must not inherit your
+session's momentum toward a preferred answer. If you have a lean, record it in
+the log as **Orchestrator prior** — never in the brief, never to the Judge.
 
 State the configuration in one line before spawning:
-`panel: classic · rounds: 2 · research: ran (7 findings)`.
+`panel: classic · rounds: 2 · research: ran (7 findings) · spawns: 8`.
+
+### Run files
+
+Each run gets a directory `council_run_<YYYYMMDD-HHMMSS>_<slug>/` in the
+working directory. Write each round's seat outputs to `round1.md`,
+`round2.md`, `round3.md` there as they arrive. In later rounds, give each seat
+the transcript file's **path** (the ground rules allow reading exactly that
+file) instead of re-pasting every output into every prompt. If sub-agents here
+cannot read files, inline the transcript verbatim instead. The Judge always
+gets the transcripts inlined, relabelled by seat number (Step 5).
 
 ### Step 1 — Research (if applicable)
 
@@ -267,168 +241,126 @@ phase that found nothing is a confidence input.
 ### Step 2 — Round 1, openings (parallel, clean contexts)
 
 Launch every seat in **one message with N tool calls** so they run
-concurrently. Each gets the brief plus its own role card and **nothing else** —
-no transcript, no other seat's output, no hint about which option you like.
+concurrently. Each gets the brief plus its own role card plus the ground rules,
+and **nothing else** — no transcript, no other seat's output, no hint about
+which option you like.
 
-Each returns:
-
-```
-POSITION: <one sentence>
-REASONING: <3-6 bullets, each a claim + why it holds>
-STRONGEST COUNTER TO MY OWN VIEW: <one bullet — mandatory>
-WOULD CHANGE MY MIND: <the evidence that would move you — mandatory for the Skeptic; other seats: state it or "n/a">
-NEED: <facts I lacked, or "none">
-CONFIDENCE: high | medium | low
-```
+Each returns the shared output contract (`references/roles.md`): POSITION
+(starting with an option ID), tagged REASONING, a mandatory STRONGEST COUNTER
+TO MY OWN VIEW, WOULD CHANGE MY MIND, NEED, CONFIDENCE. Review seats return the
+findings contract instead.
 
 The mandatory self-counter is an anti-sycophancy device. A seat that cannot
 name a weakness in its own position has not thought hard enough; a hollow
 self-counter is reported and that seat is discounted.
 
+With `--lite`, or `--rounds 1`, go straight to Step 5.
+
 ### Step 3 — Round 2, cross-examination (default)
 
-Re-spawn every seat in parallel. Each now receives the brief **plus the
-verbatim round-1 output of every seat, including its own**. A re-spawned seat
-is a fresh context: it does not remember its opening, and a seat that cannot
-see its own words cannot say what moved it. (Only when the harness genuinely
-resumes the same agent instance may its own output be omitted.) Test for the
-exception on this spawn, not on the harness in general: after you send the
-follow-up, can you verify that this seat's continuation has its own round-1
-output in context — that the same instance resumed, rather than a fresh one
-starting over? If you cannot verify that, include the seat's own output. Each must:
+**If round 1 was unanimous** — every seat backed the same option — **and no
+seat wrote a NEED**, run the **steelman** variant instead: one fresh seat
+argues the strongest rejected option (`references/roles.md`, *Round 2 variant
+— steelman*). Say `round 2: steelman (unanimous round 1)` in the report. This
+does not apply to `review` panels.
 
-- name at least one **specific** claim from another seat and rebut or concede it,
-- update its POSITION if moved, and say explicitly what moved it,
+Otherwise re-spawn every seat in parallel with the round-2 addendum. Each
+receives the brief **plus the round-1 output of every seat, including its
+own — always**: a re-spawned seat is a fresh context and cannot say what moved
+it if it cannot see its own words. Each must:
+
+- quote at least one **specific** claim from another seat and rebut or concede it,
+- update its POSITION if moved, quoting what moved it,
 - keep the same output format.
 
-**Concession is a signal, not a failure.** Record concessions; they are the
-highest-value output of the round. If round 2 produces no movement and no new
-argument on any side, say "round 2 added nothing" rather than padding.
+**Concession is a signal, not a failure.** Record concessions with what moved
+them; they are the highest-value output of the round. If round 2 produces no
+movement and no new argument on any side, say "round 2 added nothing" rather
+than padding.
 
 ### Step 4 — Round 3, closings (only with `--rounds 3`)
 
-Each seat gets one final statement: its strongest remaining argument in ≤3
-bullets, plus what it now concedes. Use this only when round 2 was genuinely
-contested — on a question that converged in round 2, closings are restatement.
+Decide mechanically, not by feel: run round 3 if, after round 2, **any seat
+changed its POSITION** or **the seats still back two or more different
+options** (for `review`, any finding is disputed or `[revised]`). Otherwise
+skip it and say `round 3: skipped — converged`. Closings use the round-3
+addendum, which keeps the NEED line and has a review-seat format.
 
 ### Step 5 — The Judge
 
 Spawn the Judge **after** the debaters finish, with the brief (including the
-evidence pack) and all rounds. The Judge does not see your session either.
+evidence pack), all rounds, the ground rules, and the Judge card. Present the
+seats as **Seat 1, Seat 2, …** in shuffled order, with role names and
+self-rated CONFIDENCE lines removed; keep the number mapping in the log. The
+Judge does not see your session or your prior.
 
-The Judge must:
+The Judge card (`references/roles.md`) is the single statement of how it
+rules. In short, it must:
 
-1. Identify where the seats **actually** disagree — often less than it appears.
-2. Classify each disagreement as **factual** (checkable — name the check) or
-   **value** (a tradeoff preference — surface it, don't pretend to resolve it).
-3. Weigh **sourced evidence above debater assertion.** A cited finding beats a
-   confident bullet. Note any position that contradicts the evidence pack.
-4. Rule. Pick an option. "It depends" only with the decisive variable named and
-   a way to resolve it. **Exception — `review` panel:** there is no option to
-   pick. Rule a disposition instead: **DO NOT SHIP** if any critical or high finding is unmitigated; **SHIP WITH FIXES** if the worst unmitigated finding is medium or low; **SHIP** if there are no unmitigated findings. A finding is mitigated only when the Judge names the specific mitigation in the verdict — a constraint in the brief, a countermeasure in the artifact, or a round-2 concession that removes the mechanism. An unrecorded mitigation does not count. A finding its own seat withdrew in round 2, or that the Judge rules refuted on the record, is closed: it is neither mitigated nor unmitigated, it does not block, and the Judge lists it as closed with its basis. List blocking findings first, and every claimed mitigation with its basis. Record every claimed mitigation on the verdict's `MITIGATIONS:` line (roles.md, Judge output); a mitigation mentioned anywhere else does not count.
+1. Locate the real disagreement, and classify each as factual (name the check)
+   or value (surface it).
+2. Enforce evidence: weigh `[E#]`/`[brief]` claims above assertion, and list
+   untagged or mis-tagged factual claims as inadmissible.
+3. Merge duplicate NEEDs and mark each load-bearing or minor.
+4. Rule: one option ID, or `NONE`. For `review`, a disposition token —
+   `SHIP`, `SHIP_WITH_FIXES` or `DO_NOT_SHIP` — under the disposition rule in
+   the Judge card, with every mitigation on its `MITIGATIONS:` line.
 5. Assign confidence from the rubric below — no other basis.
-6. Give one recommended action someone could start on immediately.
+6. Give one recommended action and what would change the verdict.
 
-**Confidence rubric** (the Judge quotes the matching row):
+**Confidence rubric.** Check the rows **in this order** and stop at the first
+match: **low**, then **high**, otherwise **medium**. The Judge quotes the row.
 
 | Level | Criteria |
 |-------|----------|
-| **high** | Seats converged, or the disagreement was factual and resolved by the evidence; the brief's constraints suffice to decide; every failure mode raised has a named mitigation; **no unresolved `NEED:` lines**. |
-| **medium** | Genuine unresolved disagreement, but one option is better on the stated constraints; or the decision hinges on a fact that is cheap to check; or ≤2 open `NEED:` lines. |
-| **low** | The decision depends on information not available (>2 open `NEED:` lines, or the research phase could not establish a load-bearing fact); or a failure mode could not be bounded; or the seats argued past each other. **Low must name the specific missing information.** |
+| **low** | Any of: >2 load-bearing open `NEED:` lines (after merging duplicates); research could not establish a load-bearing fact; a failure mode could not be bounded; the seats argued past each other; or the decisive disagreement is a **value** tradeoff the brief does not settle (→ `NEED: user preference on <the tradeoff>`). **Low must name the specific missing information.** |
+| **high** | All of: no load-bearing open `NEED:` lines; the brief's constraints suffice to decide; every failure mode raised has a named mitigation; and **either** the disagreement was factual and resolved by cited evidence, **or** the seats converged **and each concession quotes the specific argument or evidence that moved it**. Convergence without a cited reason caps at medium — every seat is the same model. |
+| **medium** | Everything else: genuine disagreement but one option is better on the stated constraints; the decision hinges on a fact that is cheap to check; or 1–2 load-bearing open `NEED:` lines. |
+
+A `--lite` run has no cross-examination, so it reaches high only on the
+evidence path. A missing or failed research phase on a question that needed it
+caps confidence at medium.
 
 Never inflate confidence to sound helpful. A `low` verdict that names the
 missing fact is more useful than a `high` verdict that is wrong.
 
 ### Step 6 — Report
 
+Map seat numbers back to seat names.
+
 ```
 ## Council verdict — <sharpened question>
-`panel: <name> · rounds: <n> · research: <ran (n findings) | skipped — reason>`
+`panel: <name> · rounds: <n> · research: <ran (n findings) | skipped — reason> · spawns: <n>`
 
 **<Seat>** (<conf>): <2-3 sentences>
    … one line per seat …
 
-**Round 2 movement:** <who conceded what, or "none">
-**Open questions:** <collected NEED: lines, or "none">
+**Round 2:** <who conceded what, and what moved them | steelman result | "none" | "not run">
+**Open questions:** <load-bearing NEEDs, or "none">
 
 ### Verdict — confidence: HIGH | MEDIUM | LOW
-<2-4 sentences: the ruling and what decided it>
+<ID> — <2-4 sentences: the ruling and what decided it>
 
 **Recommended action:** <one concrete next step>
 **Would change this verdict:** <what fact or event would flip it>
 **Evidence:** <key sources with dates, if research ran>
+**Inadmissible:** <claims the Judge excluded, if any>
 ```
 
-With `--quiet`, print only from `### Verdict` down.
+With `--quiet`, print only from `### Verdict` down. With `--caller afk`, end
+with the trailer (`references/afk-contract.md`).
 
 For a `review` panel, the per-seat lines carry finding counts by severity
-instead of positions, and the `### Verdict` block carries the disposition
-(SHIP / SHIP WITH FIXES / DO NOT SHIP) with the blocking findings named and
-every mitigation the Judge recorded, with its basis.
+instead of positions, and the `### Verdict` block carries the disposition with
+the blocking findings named and every mitigation the Judge recorded, with its
+basis.
 
 ### Step 7 — Log
 
-Append to `council_log_YYYY-MM-DD.md` in the working directory (create it with
-an `# Council log — YYYY-MM-DD` header if absent):
-
-```markdown
-## HH:MM — <sharpened question>
-- **Config:** panel <name> · rounds <n> · research <ran|skipped>
-- **Invoked by:** user | afk skill
-- **Brief:** <constraints and options given to the seats>
-- **Evidence:** <n findings; key sources + dates; what could not be established>
-- **<Seat>:** <position> (<conf>) — <reasoning digest>   ← one per seat
-- **Round 2 movement:** <concessions, or "none">
-- **Open questions (NEED):** <list, or "none">
-- **Verdict:** <ruling> — confidence **<LEVEL>**
-- **Recommended action:** <action>
-- **Would change this verdict:** <trigger>
-```
-
-Log **before** acting on the verdict. If the action goes wrong, the log is the
-record of what was known at decision time.
-
-## Being called by the `afk` skill
-
-The `afk` skill routes decisions **and questions it would otherwise have asked
-the user** here while they are away. When invoked that way:
-
-- The brief arrives pre-built. Use it as-is; **never ask a clarifying
-  question** — there is nobody there to answer, and asking is how an AFK
-  session stalls.
-- Default to `--rounds 2 --quiet`. Drop to `--rounds 1` if `afk` says a queue
-  is waiting.
-- **Run the research phase on its normal heuristics.** An AFK council is more
-  dependent on it, not less: nobody is present to catch a stale premise.
-- Return the verdict block plus these trailer lines, exactly:
-
-```
-COUNCIL_VERDICT: <option> | CONFIDENCE: <high|medium|low>
-COUNCIL_NEEDS: <comma-separated missing facts, or none>
-```
-
-- A **low**-confidence verdict tells `afk` not to proceed: block the item
-  and escalate it in the return briefing. Say so in the returned block.
-- **If the Judge fails** — the spawn errors, returns nothing, or returns
-  output with no VERDICT line, or a VERDICT with no CONFIDENCE line — return the seat summaries (the Step 6 seat
-  lines, with no verdict block) plus the trailer, emitted mechanically by the
-  orchestrator. It is a status line, not a ruling, and the one case where the
-  orchestrator may produce it:
-
-```
-COUNCIL_VERDICT: NONE | CONFIDENCE: low
-COUNCIL_NEEDS: <the seats' collected NEED: lines, or none>
-```
-
-  `afk` keys on CONFIDENCE: `low` means do not proceed, so `NONE` with `low`
-  fails closed: do not proceed — block the item and escalate it in the return briefing. The council log entry for the run
-  records `JUDGE FAILURE` and whatever the Judge returned (or "no output"),
-  so a `NONE` in the record is auditable.
-- `COUNCIL_NEEDS` becomes the question list in the user's return briefing —
-  these are precisely the things worth their attention.
-
-Log the entry with `**Invoked by:** afk skill` so the two logs cross-reference.
+Write the run's log to `council_log_<YYYYMMDD-HHMMSS>_<slug>.md` in the working
+directory — one file per run, so concurrent councils never interleave — using
+`references/log-template.md`. Log **before** acting on the verdict: if the
+action goes wrong, the log is the record of what was known at decision time.
 
 ## Honest limitations
 
@@ -448,6 +380,7 @@ Also worth naming when they apply:
   is written and indexed, and recency is not reliability.
 - Seats cannot run code. If a disagreement is factual and **locally**
   checkable, stop and check it rather than convening again.
+- Seats are told not to use tools, but that is an instruction, not a sandbox.
 - Re-running the same question is not an independent sample; cross-run
   agreement is weak evidence.
 - More rounds ≠ more truth. Rounds surface disagreement; they do not resolve a
@@ -455,27 +388,38 @@ Also worth naming when they apply:
 
 ## Error handling
 
+With `--caller afk`, **every** case below also ends with the trailer, as
+specified in `references/afk-contract.md`.
+
+- **Sub-agents cannot be spawned** — say so; do not simulate seats. afk: `NONE | low`.
 - **A seat fails or returns nothing** — proceed with the rest, and name the
   empty seat in the verdict block and the log. Never silently substitute your
   own reasoning for a missing agent.
 - **All seats fail** — do not fabricate a council. Answer directly, labelled
-  `UNCOUNCILED — single-model opinion, no debate ran`.
-- **The Judge fails** — print the seat summaries and stop at
+  `UNCOUNCILED — single-model opinion, no debate ran`. afk: `NONE | low`.
+- **The Judge fails** (the spawn errors, returns nothing, or returns no VERDICT
+  or no CONFIDENCE line) — print the seat summaries and stop at
   `### Verdict — confidence: LOW (judge unavailable)`. A missing Judge is not
   licence to rule from your own context, which is exactly the bias the Judge's
-  clean context exists to avoid. In `afk` mode, also emit the `NONE` trailer
-  described under **Being called by the `afk` skill**. Either way, the log
-  entry records `JUDGE FAILURE` and whatever the Judge returned (or "no
-  output").
+  clean context exists to avoid. The log records `JUDGE FAILURE` and whatever
+  the Judge returned (or "no output"). afk: `NONE | low`.
 - **The Researcher fails or has no web access** — continue without it, mark the
   verdict `research: unavailable`, and cap confidence at **medium** if the
   question was one the heuristics said needed research. Do not let debaters
   backfill from recollection.
 - **The log cannot be written** — print the entry to chat verbatim, prefixed
   `⚠ council log not written to disk:`, so the record survives the transcript.
+  afk: `COUNCIL_LOG: none`.
 
 ## References
 
-- `references/roles.md` — verbatim role cards for every seat, every panel, the
-  Researcher, the Judge, and the round-2/3 addenda.
-- `references/examples.md` — a worked council, briefing to verdict.
+- `references/roles.md` — ground rules, every seat's card, the Researcher, the
+  Judge (the single statement of the review disposition rule), and the round
+  addenda, including the steelman variant.
+- `references/afk-contract.md` — `--caller afk` behaviour and the trailer v1
+  contract.
+- `references/log-template.md` — log file naming and the entry template.
+- `references/panel-design.md` — designing a panel for research, drafting, or
+  grading, with example rosters.
+- `references/examples.md` — worked councils: a full classic run, a round-2
+  exchange, a lite run, and an afk-caller run with its trailer.
